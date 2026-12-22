@@ -110,6 +110,10 @@ button.primary:hover:not(:disabled){background:var(--pine-dark);border-color:var
 .guide-original ol{margin-bottom:0;padding-left:1.8rem}
 .sources .topic-title{font-size:.96rem;font-weight:650;color:#1b513f}
 .sources .location{border-left:3px solid #76a88a;padding-left:10px;margin:12px 0}
+.exam-quiz .option.picked{background:#ecf1f5;border-color:#4e6678;color:var(--ink)}
+.exam-quiz .jump button.marked{background:#e7eff4;border-color:#7690a0;color:#213f52}
+.selection-status{font-size:.82rem;margin-left:auto;white-space:nowrap;color:#314e61;font-weight:700}
+.option-origin{white-space:nowrap}
 </style>
 </head>
 <body>
@@ -136,6 +140,7 @@ function seq(chapter,mode){
 }
 const modes={practice:"章节刷题",test:"章节自测",mistakes:"错题库练习",repair:"本轮错题重练"};
 const isChoice=x=>typeof x==="string"&&/^[A-E]$/.test(x);
+const isOrder=x=>typeof x==="string"&&x.length===5&&[...ANSWERS].every(c=>x.includes(c));
 function valid(s){
   return !!s&&Object.hasOwn(modes,s.mode)&&Number.isInteger(s.chapter)&&!!BY[s.chapter]&&
     Array.isArray(s.ids)&&s.ids.length>0&&new Set(s.ids).size===s.ids.length&&
@@ -145,6 +150,32 @@ function valid(s){
     (!s.finished||s.ids.every(id=>isChoice(s.answers[id])))&&Number.isInteger(s.i)&&s.i>=0&&s.i<s.ids.length
 }
 let attempt=null,misses={},view="home",filter=false,message="",shelf=0,storageOK=true;
+const testPending=()=>attempt?.mode==="test"&&!attempt.finished;
+const examContains=id=>testPending()&&Q.get(id)?.chapter===attempt.chapter;
+function currentOrder(id,s=attempt){
+  const order=s?.mode==="test"?s.optionOrder?.[id]:null;
+  return isOrder(order)?order:ANSWERS
+}
+function displayedChoice(q,canonical,order=ANSWERS){
+  return ANSWERS[order.indexOf(canonical)]+"．"+q.o[ANSWERS.indexOf(canonical)]
+}
+function newOptionOrders(ids){
+  return Object.fromEntries(ids.map(id=>[id,shuffled(ANSWERS).join("")]))
+}
+function reconcileOptionOrders(s){
+  if(s.mode!=="test")return false;
+  const prior=s.optionOrder;
+  let changed=!prior||Object.keys(prior).length!==s.ids.length;
+  const order={};
+  for(const id of s.ids){
+    const old=prior?.[id];
+    const stable=isOrder(old);
+    changed||=!stable;
+    order[id]=stable?old:s.finished?ANSWERS:shuffled(ANSWERS).join("")
+  }
+  if(changed)s.optionOrder=order;
+  return changed
+}
 function currentQuestion(id){
   const q=Q.get(id);
   if(!q||!attempt?.answers[id])return q;
@@ -164,7 +195,7 @@ function locked(s=attempt){
 function addMiss(id){misses[id]=(misses[id]||0)+1}
 function save(){
   try{
-    localStorage.setItem(SESSION_KEY,JSON.stringify({...attempt,misses,version:5}));
+    localStorage.setItem(SESSION_KEY,JSON.stringify({...attempt,misses,version:6}));
     storageOK=true
   }catch{storageOK=false}
 }
@@ -175,7 +206,8 @@ function restore(){
     if(Q.has(id)&&Number.isSafeInteger(v)&&v>0)misses[id]=v
   }
   attempt=valid(prev)?prev:null;
-  if(attempt&&(attempt.version||1)<4){
+  const fromVersion=attempt?.version||1;
+  if(attempt&&fromVersion<4){
     const v=attempt.version||1;
     const prior=attempt.ids.filter(id=>attempt.answers[id]&&v<3&&Q.get(id).previous);
     const recent=attempt.ids.filter(id=>attempt.answers[id]&&Q.get(id).v3);
@@ -190,11 +222,10 @@ function restore(){
       attempt.beforeFifth=recent;
       if(v<2&&attempt.answers["25.2.2"])attempt.legacySpinal=true;
     }
-    if(v<2&&(attempt.mode!=="test"||attempt.finished))wrongIds(attempt).forEach(addMiss);
-    save()
+    if(v<2&&(attempt.mode!=="test"||attempt.finished))wrongIds(attempt).forEach(addMiss)
   }
 
-  if(attempt&&(attempt.version||1)<5){
+  if(attempt&&fromVersion<5){
     const changed=attempt.ids.filter(id=>attempt.answers[id]&&Q.get(id).preOriginal);
     if(attempt.mode==="test"&&!attempt.finished){
       const rerun=new Set([...(attempt.reselect||[]),...changed].filter(id=>attempt.ids.includes(id)));
@@ -206,7 +237,11 @@ function restore(){
     }else{
       attempt.beforeOriginal=changed
     }
-    save()
+  }
+  if(attempt){
+    const repaired=reconcileOptionOrders(attempt);
+    if(attempt.mode==="test"&&!attempt.finished&&fromVersion<6&&answered()>0)attempt.optionOrderMigrated=true;
+    if(fromVersion<6||repaired){attempt.version=6;save()}
   }
   view=locked()?(attempt.finished?"result":"quiz"):"home";filter=false;message=""
 }
@@ -229,30 +264,34 @@ function stemHTML(q){
   const safe=esc(q.q);
   return q.id==="4.2.2"?safe.replace("5┘",'<span class="palmer" role="img" aria-label="5，右侧竖线和下方横线">5</span>'):safe
 }
-function solution(q){
+function solution(q,order=ANSWERS){
+  if(examContains(q.id))return "";
+  const remapped=order!==ANSWERS;
   if(q.historical)return '<p><strong>旧版作答计分项</strong>　'+esc([...q.k].join(" 或 "))+'</p>'+
     '<p class="small">这次作答保留旧版计分。屏幕上的题干和选项现按指南原文显示，旧版同一字母的文字可能不同。</p>'+
-    '<details class="guide-original"><summary>查看原题现在的判分与解析</summary>'+solution(Q.get(q.id))+'</details>';
-  const correct=[...q.k].map(c=>textChoice(q,c)).join(" 或 ");
+    '<details class="guide-original"><summary>查看原题现在的判分与解析</summary>'+solution(Q.get(q.id),order)+'</details>';
+  const correct=[...order].filter(c=>q.k.includes(c)).map(c=>displayedChoice(q,c,order)).join(" 或 ");
   const answer=esc(correct)+(q.k.length>1?'（任选一项得 1 分）':'');
   const label=q.guideOnly?'本题按指南计分（见下方教材说明）':q.extraOnly?'补充资料判分':'第五版判分';
   const row=q.compare?'<div class="comparison"><p><strong>'+label+'</strong>　'+answer+'</p>'+
-    '<p><strong>指南原答案</strong>　'+esc(q.guideKey+'．'+q.guideOption)+'</p>'+
+    '<p><strong>指南原答案</strong>　'+esc(q.guideKey+'．'+q.guideOption+(remapped?'（本卷 '+ANSWERS[order.indexOf(q.guideKey)]+'）':""))+'</p>'+
     (q.err?'<p class="small">'+esc(q.err)+'</p>':'')+'</div>':
     '<p><strong>正确答案</strong>　'+answer+'</p>';
-  return row+'<p><b>解析</b>　'+esc(q.reason)+'</p>'+refs(q)
+  return row+'<p><b>'+(remapped?"解析（选项字母按指南原序）":"解析")+'</b>　'+esc(q.reason)+'</p>'+refs(q)
 }
-function feedback(q){
+function feedback(q,order=ANSWERS){
+  if(examContains(q.id))return "";
   const chosen=attempt.answers[q.id],ok=grade(q,chosen);
   const state=q.historical?(ok?"旧版计为答对":"旧版计为答错"):
     q.guideOnly?(ok?"符合指南原答案":"与指南原答案不同"):(ok?"答对了":"答错了");
-  return '<div class="feedback" role="status"><p class="'+(ok?'':'red')+'"><strong>'+state+'</strong> · 你的答案 '+esc(q.historical?chosen:textChoice(q,chosen))+'</p>'+solution(q)+'</div>'
+  return '<div class="feedback" role="status"><p class="'+(ok?'':'red')+'"><strong>'+state+'</strong> · 你的答案 '+esc(q.historical?chosen:displayedChoice(q,chosen,order))+'</p>'+solution(q,order)+'</div>'
 }
 function home(){
   const stats=get(SCORE_KEY,{}), parts=[...new Set(B.chapters.map(c=>c.part))];
-  APP.innerHTML='<div class="hero"><p class="small">应试指南原题　·　绪论与第 1–19 章</p><h1 tabindex="-1">章节刷题与自测</h1><p><strong>723 道</strong> · A1 型 494 道 · A2 型 229 道</p><p class="hint">刷题按原书顺序，即时判题。每轮结束后，把本轮错题重做一遍。自测按题型打乱顺序，全部答完再交卷。</p><p class="hint">题干和 A–E 选项按指南显示；第五版用于判分和解析，不改题。错题按累计错次排列，记录保存在当前浏览器。</p>'+
+  APP.innerHTML='<div class="hero"><p class="small">应试指南原题　·　绪论与第 1–19 章</p><h1 tabindex="-1">章节刷题与自测</h1><p><strong>723 道</strong> · A1 型 494 道 · A2 型 229 道</p><p class="hint">刷题按原书顺序，即时判题。每轮结束后，把本轮错题重做一遍。自测先 A1 后 A2，各题型内随机出题，每题选项独立打乱。交卷后才显示答案。</p><p class="hint">题干和选项文字按指南原样显示；练习保留原选项顺序，自测仅打乱排列。错题按累计错次排列，记录保存在当前浏览器。</p>'+
     (attempt?'<div class="notice">'+esc(B.chapters[attempt.chapter].title)+' · '+modes[attempt.mode]+' · '+answered()+'/'+attempt.ids.length+
-    '　'+button(attempt.finished?"上次结果":"继续上次","resume","compact")+'</div>':'')+'</div>'+
+    '　'+button(attempt.finished?"上次结果":testPending()?"继续自测":"继续上次","resume","compact")+
+    (testPending()?'　'+button("结束本轮自测","exit-test","compact"):"")+'</div>':'')+'</div>'+
     parts.map(part=>'<section class="section"><h2>'+esc(part)+'</h2><div class="grid">'+
       B.chapters.filter(c=>c.part===part).map(c=>{
         const [a,b]=counts(BY[c.i]),best=stats?.[c.i]?.best, n=sortedWrong(c.i).length;
@@ -261,10 +300,19 @@ function home(){
           button("章节自测","start","primary",'data-chapter="'+c.i+'" data-mode="test"')+
           button("错题库 "+n,"shelf",n?"hasmiss":"",'data-chapter="'+c.i+'" data-mode="mistakes"')+'</div></article>';
       }).join("")+'</div></section>').join("")+
-    '<details class="panel small"><summary>题库来源与计分说明</summary><p>题干、原题号和 A–E 选项依照《人体解剖学应试指南》第 3 版，保留原书用字及选项顺序，印刷换行与空格按网页排版。题文从扫描识别，对改写处及难辨处复核原页。解析以北医《系统解剖学》第五版为主，结合第四版和指南。题目依照指南章序，教材索引依照第五版章序。括号内为印刷页码，PDF 页码对应 482 页完整版。</p><p>刷题、自测和重练优先按第五版判分。原题缺少教材正确项、条件不足或教材未给出有关数据时，标明“按指南计分”，将教材说明和指南原答案分开。教材支持多个选项时，任选一项得 1 分。既往已判分的作答保留原分；如果未交卷的自测碰到原文或判分更改，只需重选受影响的题目。</p><p>刷题、错题库练习和本轮重练均在首次作答时记录错误，自测按交卷时的最终答案记录。答对不减少累计次数。更换设备、浏览器或清除站点数据后，记录不会自动恢复。</p></details>'
+    '<details class="panel small"><summary>题库来源与计分说明</summary><p>题干、原题号和 A–E 选项依照《人体解剖学应试指南》第 3 版，保留原书用字，印刷换行与空格按网页排版。刷题保留原选项顺序，自测每题选项单独打乱，刷新或续做不会换顺序。题文从扫描识别，对改写处及难辨处复核原页。解析以北医《系统解剖学》第五版为主，结合第四版和指南。题目依照指南章序，教材索引依照第五版章序。括号内为印刷页码，PDF 页码对应 482 页完整版。</p><p>刷题、自测和重练优先按第五版判分。原题缺少教材正确项、条件不足或教材未给出有关数据时，标明“按指南计分”，将教材说明和指南原答案分开。教材支持多个选项时，任选一项得 1 分。既往已判分的作答保留原分；如果未交卷的自测碰到原文或判分更改，只需重选受影响的题目。</p><p>刷题、错题库练习和本轮重练均在首次作答时记录错误，自测按交卷时的最终答案记录。答对不减少累计次数。更换设备、浏览器或清除站点数据后，记录不会自动恢复。</p></details>'
 }
-function optionsList(q){return '<ol type="A">'+q.o.map(v=>'<li>'+esc(v)+'</li>').join("")+'</ol>'}
+function optionsList(q,order=ANSWERS){
+  return '<ol type="A">'+[...order].map(c=>'<li>'+esc(q.o[ANSWERS.indexOf(c)])+
+    (order!==ANSWERS?' <span class="small option-origin">（指南 '+c+'）</span>':"")+'</li>').join("")+'</ol>'
+}
 function shelfView(){
+  if(testPending()&&shelf===attempt.chapter){
+    APP.innerHTML='<div class="toolbar">'+button("← 章节目录","home","compact")+'</div>'+
+      '<section class="hero"><h1 tabindex="-1">自测进行中</h1><p>本章错题和答案在交卷后可看。你也可以结束本轮自测；已累计的错题和历史成绩会保留。</p><div class="actions">'+
+      button("继续自测","resume","primary")+button("结束本轮自测","exit-test")+'</div></section>';
+    return
+  }
   const list=sortedWrong(shelf), c=B.chapters[shelf],sum=list.reduce((s,q)=>s+misses[q.id],0);
   APP.innerHTML='<div class="toolbar">'+button("← 章节目录","home","compact")+'<span class="tag">章节错题库</span></div>'+
    '<div class="hero"><h1 tabindex="-1">'+esc(c.title)+' · 错题库</h1><p>'+list.length+' 道错题 · 累计答错 '+sum+' 次</p>'+
@@ -277,38 +325,43 @@ function answerCard(){
   const {mode,ids,answers,i}=attempt, test=mode==="test";
   const groups=[];
   ids.forEach((id,n)=>{
-    const q=currentQuestion(id), choice=answers[id], wrong=!test&&choice&&!grade(q,choice);
+    const q=test?Q.get(id):currentQuestion(id), choice=answers[id], wrong=!test&&choice&&!grade(q,choice);
     const label=mode==="mistakes"?"按累计错次":mode==="repair"?"本轮错题":(mode==="practice"&&B.chapters[attempt.chapter].sections.length>1?q.section+" · ":"")+"A"+q.t+" 型";
     if(groups.at(-1)?.label!==label)groups.push({label,html:""});
     const state=wrong?"答错":choice?(test?"已作答":"答对"):"未答";
-    groups.at(-1).html+=button(n+1,"jump",(wrong?"miss ":choice?"done ":"")+(i===n?"current":""),'data-index="'+n+'" aria-label="第 '+(n+1)+' 题，A'+q.t+' 型，'+state+'"'+(i===n?' aria-current="step"':''))
+    groups.at(-1).html+=button(n+1,"jump",(wrong?"miss ":choice?(test?"marked ":"done "):"")+(i===n?"current":""),'data-index="'+n+'" aria-label="第 '+(n+1)+' 题，A'+q.t+' 型，'+state+'"'+(i===n?' aria-current="step"':''))
   });
-  return '<aside class="panel" id="answers"><h2>答题卡</h2><p class="small">'+(test?'绿色为已作答，交卷后判分':'<span class="dot"></span>答对　<span class="dot bad"></span>答错　空白为未答')+'</p>'+groups.map(g=>'<h3>'+esc(g.label)+'</h3><div class="jump">'+g.html+'</div>').join("")+'</aside>'
+  return '<aside class="panel" id="answers"><h2>答题卡</h2><p class="small">'+(test?'标色仅代表已作答，不代表对错':'<span class="dot"></span>答对　<span class="dot bad"></span>答错　空白为未答')+'</p>'+groups.map(g=>'<h3>'+esc(g.label)+'</h3><div class="jump">'+g.html+'</div>').join("")+'</aside>'
 }
 function quiz(){
-  const c=B.chapters[attempt.chapter], id=attempt.ids[attempt.i], q=currentQuestion(id), mode=attempt.mode, chosen=attempt.answers[id], reveal=mode!=="test"&&!!chosen, done=answered();
-  let options=q.o.map((v,i)=>{
-    const k=ANSWERS[i], selected=chosen===k, good=reveal&&!q.historical&&q.k.includes(k), wrong=reveal&&!q.historical&&selected&&!good;
+  const c=B.chapters[attempt.chapter], id=attempt.ids[attempt.i], mode=attempt.mode, test=mode==="test",
+    q=test?Q.get(id):currentQuestion(id), order=currentOrder(id), chosen=attempt.answers[id],
+    reveal=!test&&!!chosen, done=answered();
+  const options=[...order].map((canonical,i)=>{
+    const k=ANSWERS[i], v=q.o[ANSWERS.indexOf(canonical)], selected=chosen===canonical;
+    const good=reveal&&!q.historical&&q.k.includes(canonical), wrong=reveal&&!q.historical&&selected&&!good;
     return '<button type="button" class="option '+(selected?'picked ':'')+(good?'good ':'')+(wrong?'wrong':'')+'" '+go("choose")+
       ' data-key="'+k+'" data-selected="'+selected+'" aria-pressed="'+selected+'" '+(reveal?'disabled':'')+'><b>'+k+'．</b><span>'+esc(v)+'</span>'+
-      (good?'<span class="status">'+(q.guideOnly?"指南答案":"正确选项")+'</span>':wrong?'<span class="status">你的选择</span>':'')+'</button>'
+      (good?'<span class="status">'+(q.guideOnly?"指南答案":"正确选项")+'</span>':wrong?'<span class="status">你的选择</span>':test&&selected?'<span class="selection-status">已选</span>':'')+'</button>'
   }).join("");
   const complete=done===attempt.ids.length;
   const finishLabel=mode==="test"?"交卷":mode==="repair"?"完成重练":complete?"查看本轮结果":"完成本轮";
   let nav=locked()?(mode==="repair"?'<b>本轮错题全部重做后可返回目录</b>':button("查看本轮结果","finish","compact")):button("← 章节目录","home","compact");
   APP.innerHTML='<div class="toolbar">'+nav+'<span class="tag">'+modes[mode]+'</span></div>'+
     '<h1 tabindex="-1">'+esc(c.title)+'</h1><div class="toolbar"><span class="hint">'+esc(c.label)+' · 第 '+(attempt.i+1)+' / '+attempt.ids.length+' 题 · 已答 '+done+'</span>'+button("答题卡","card","compact mobile")+'</div>'+
-    '<progress class="progress" value="'+done+'" max="'+attempt.ids.length+'" aria-label="作答进度"></progress><div class="quiz"><section class="qbox" aria-label="当前题目">'+
-    '<span class="tag">A'+q.t+' 型 · '+esc(q.section)+' · 原题 '+q.n+'</span>'+
+    '<progress class="progress" value="'+done+'" max="'+attempt.ids.length+'" aria-label="作答进度"></progress><div class="quiz'+(test?' exam-quiz':'')+'"><section class="qbox" aria-label="当前题目">'+
+    '<span class="tag">A'+q.t+' 型'+(test?"":' · '+esc(q.section)+' · 原题 '+q.n)+'</span>'+
     (mode==="mistakes"||mode==="repair"?'<span class="badge">累计错 '+misses[id]+' 次</span>':'')+
     '<h2 class="qtitle" tabindex="-1">'+stemHTML(q)+'</h2><div aria-label="选项">'+options+'</div>'+
-    (attempt.reselect?.length?'<p class="notice">本次更新恢复了指南原文并调整相关判分，仍有 '+attempt.reselect.length+' 道需要重新选择。其他答案已保留。</p>':"")+(reveal?feedback(q):"")+(message?'<p class="notice" role="alert">'+esc(message)+'</p>':'')+
+    (attempt.reselect?.length?'<p class="notice">本次更新恢复了指南原文并调整相关判分，仍有 '+attempt.reselect.length+' 道需要重新选择。其他答案已保留。</p>':"")+
+    (test&&attempt.optionOrderMigrated?'<p class="small">选项已随机重新排列；以前的选择按选项内容保留。</p>':"")+(reveal?feedback(q):"")+(message?'<p class="notice" role="alert">'+esc(message)+'</p>':'')+
     '<div class="actions quiznav">'+button("上一题","prev","",attempt.i===0?"disabled":"")+button("下一题","next",complete?"":"primary",attempt.i===attempt.ids.length-1?"disabled":"")+
     button(finishLabel,"finish",complete?"primary":"")+'</div>'+
     (mode==="test"?'<p class="small">答完全部题目后可交卷。交卷前可以修改答案。</p>':mode==="repair"?'<p class="small">每道错题只需重做一次。再次答错会累加错次。</p>':'')+
     '</section>'+answerCard()+'</div>'
 }
 function result(){
+  if(!attempt?.finished)return;
   const c=B.chapters[attempt.chapter], all=attempt.ids.map(currentQuestion), wrong=wrongIds(attempt),correct=all.length-wrong.length;
   const list=all.map((q,i)=>({q,i})).filter(({q})=>!filter||!grade(q,attempt.answers[q.id]));
   APP.innerHTML='<div class="toolbar">'+(locked()?'<b>本轮错题待重练</b>':button("← 章节目录","home","compact"))+'<span class="tag">'+modes[attempt.mode]+'结果</span></div>'+
@@ -318,12 +371,13 @@ function result(){
       button(attempt.mode==="repair"?"再刷整章":"再做一轮","retry","primary")+button("本章错题库","shelf","",'data-chapter="'+c.i+'"'))+
     button(filter?"显示全部":"只看错题","filter","", 'aria-pressed="'+filter+'"')+'</div></div>'+
     '<h2>逐题解析</h2><div class="review-list">'+(list.length?list.map(({q,i})=>{
-      const ok=grade(q,attempt.answers[q.id]);
-      return '<details class="review-item"><summary><span class="'+(ok?'':'red')+'">'+(ok?'答对':'答错')+'</span>　'+esc((i+1)+'．[A'+q.t+' · '+q.section+' '+q.n+'] '+q.q)+'</summary>'+optionsList(q)+feedback(q)+'</details>'
+      const ok=grade(q,attempt.answers[q.id]),order=currentOrder(q.id);
+      return '<details class="review-item"><summary><span class="'+(ok?'':'red')+'">'+(ok?'答对':'答错')+'</span>　'+esc((i+1)+'．[A'+q.t+' · '+q.section+' '+q.n+'] ')+stemHTML(q)+'</summary>'+optionsList(q,order)+feedback(q,order)+'</details>'
     }).join(""):'<p class="panel">这一轮没有错题。</p>')+'</div>'
 }
 function render(){
   if(locked())view=attempt.finished?"result":"quiz";
+  if(view==="result"&&!attempt?.finished)view=attempt?"quiz":"home";
   ({home,quiz,result,shelf:shelfView}[view])();
   if(view==="quiz"){
     const panel=document.getElementById("answers"),active=panel.querySelector(".current");
@@ -339,8 +393,9 @@ function start(chapter,mode){
   if(locked()&&!(mode==="repair"&&attempt.finished&&attempt.mode==="practice"&&chapter===attempt.chapter))return;
   const ids=mode==="repair"?wrongIds(attempt):mode==="mistakes"?sortedWrong(chapter).map(q=>q.id):seq(chapter,mode);
   if(!ids.length)return;
-  if(attempt&&!attempt.finished&&answered()&&!window.confirm("开始新一轮会替换未完成的进度，已累计的错题会保留。继续吗？"))return;
-  attempt={chapter,mode,ids,answers:{},i:0,finished:false};
+  if(attempt&&!attempt.finished&&(answered()||testPending())&&!window.confirm("开始新一轮会替换未完成的进度，已累计的错题会保留。继续吗？"))return;
+  attempt={chapter,mode,ids,answers:{},i:0,finished:false,version:6};
+  if(mode==="test")attempt.optionOrder=newOptionOrders(ids);
   save();change("quiz")
 }
 function finish(){
@@ -362,19 +417,24 @@ APP.addEventListener("click",e=>{
   if(a==="start"){start(Number(btn.dataset.chapter),btn.dataset.mode);return}
   if(a==="home"){change("home");return}
   if(a==="resume"&&attempt){change(attempt.finished?"result":"quiz");return}
+  if(a==="exit-test"&&testPending()){
+    if(!window.confirm("结束本轮自测？本轮未交卷的作答和进度将清除；历史成绩与错题仍会保留。"))return;
+    attempt=null;save();change(view==="shelf"?"shelf":"home");return
+  }
   if(a==="shelf"){shelf=Number(btn.dataset.chapter);change("shelf");return}
   if(a==="practice-misses"&&view==="shelf"){start(shelf,"mistakes");return}
   if(!attempt)return;
   if(a==="repair"&&view==="result"&&locked()){start(attempt.chapter,"repair");return}
   if(a==="card"){document.getElementById("answers")?.scrollIntoView();return}
   if(a==="choose"&&view==="quiz"&&!attempt.finished){
-    const id=attempt.ids[attempt.i], k=btn.dataset.key, test=attempt.mode==="test";
-    if(!isChoice(k)||(!test&&attempt.answers[id]))return;
+    const id=attempt.ids[attempt.i], shown=btn.dataset.key, test=attempt.mode==="test";
+    if(!isChoice(shown)||(!test&&attempt.answers[id]))return;
+    const k=currentOrder(id)[ANSWERS.indexOf(shown)];
     if(attempt.reselect)attempt.reselect=attempt.reselect.filter(x=>x!==id);
     attempt.answers[id]=k;
     if(!test&&!grade(currentQuestion(id),k))addMiss(id);
     message="";save();render();
-    focusAt(test?'button[data-key="'+k+'"]':answered()===attempt.ids.length?'.quiznav [data-action="finish"]':'button[data-action="next"]:not(:disabled),.quiznav button[data-action="finish"]');
+    focusAt(test?'button[data-key="'+shown+'"]':answered()===attempt.ids.length?'.quiznav [data-action="finish"]':'button[data-action="next"]:not(:disabled),.quiznav button[data-action="finish"]');
     return
   }
   if((a==="next"||a==="prev"||a==="jump")&&view==="quiz"){
