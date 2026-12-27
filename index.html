@@ -558,11 +558,11 @@ function focusAt(sel){const node=APP.querySelector(sel);if(node)node.focus({prev
 function toTop(){window.scrollTo(0,0);focusAt("h1")}
 function change(next){view=next;message="";filter=false;render();toTop()}
 function refs(q){
-  if(q.t===3)return '<div class="sources small">《系统解剖学》'+esc(q.ref5)+' · PDF 第 '+esc(q.pdfPage)+' 页<br>《人体解剖学应试指南》'+esc(q.section)+' · A3 第 '+q.n+' 题 · 答案见'+esc(q.paperSource)+'</div>';
+  if(q.t===3)return '<div class="sources small">《系统解剖学》'+esc(q.ref5)+'<br>《人体解剖学应试指南》'+esc(q.section)+' · A3 第 '+q.n+' 题 · 答案见'+esc(q.paperSource)+'</div>';
   const other=q.extraRef?'<p>补充资料　<a href="'+esc(q.extraRef)+'" target="_blank" rel="noopener noreferrer">NCBI Bookshelf · 精子发生</a></p>':'';
   if(q.historical)return '<div class="sources small"><p>历史记录 · '+esc(q.ref4)+'</p></div>';
   return '<div class="sources small"><p class="topic-title"><strong>教材知识点</strong>　'+esc(q.topic)+'</p><p>'+esc(q.study)+'</p>'+
-    '<p class="location"><strong>定位</strong>　北医'+esc(q.ref5)+'<br>完整版 PDF 第 '+esc(q.pdfPage)+' 页</p>'+
+    '<p class="location"><strong>定位</strong>　北医'+esc(q.ref5)+'</p>'+
     '<p>《人体解剖学应试指南》题目第 '+q.p+' 页 · 答案见'+esc(q.paperSource)+'</p><p>对照　'+esc(q.ref4)+'</p>'+other+'</div>'
 }
 function stemHTML(q){
@@ -592,7 +592,7 @@ function adaptedSolution(q,order){
   return lead+lines+'<p><strong>正确答案</strong>　'+answer+'</p>'+
     '<div class="sources small">《人体解剖学应试指南》第 3 版 · '+esc(q.section)+' · 第 '+q.n+' 题'+
     '<br>纸版指南原'+esc(q.bx)+'型题答案 '+esc(q.paperKey)+'（按原题顺序，改编单选题按上方答案计分） · 答案见'+esc(q.paperSource)+
-    (q.cite?'<br>《系统解剖学》第五版 · 印刷页 '+q.cite[0]+' · PDF 第 '+(q.cite[0]+12)+' 页':'')+'</div>'
+    (q.cite?'<br>《系统解剖学》第五版 · 第'+q.cite[0]+'页':'')+'</div>'
 }
 function solution(q,order=ANSWERS){
   if(examContains(q.id)||mockContains(q.id))return "";
@@ -653,7 +653,7 @@ function home(){
           button("错题库 "+n,"shelf",n?"hasmiss":"",'data-chapter="'+c.i+'" data-mode="mistakes"')+
           button("歧义题库 "+ALL[c.i].filter(q=>q.dual).length,"ambiguity","",'data-chapter="'+c.i+'"')+'</div></article>';
       }).join("")+'</div></section>').join("")+
-    '<details class="panel small"><summary>题库来源与计分说明</summary><p>题干、原题号和 A–E 选项依照《人体解剖学应试指南》第 3 版，保留原书用字，印刷换行与空格按网页排版。刷题保留原选项顺序，自测每题选项单独打乱，刷新或续做不会换顺序。题文从扫描识别，对改写处及难辨处复核原页。解析以北医《系统解剖学》第五版为主，结合第四版和指南。题目依照指南章序，教材索引依照第五版章序。括号内为印刷页码，PDF 页码对应 482 页完整版。</p><p>歧义题中，黄色代表指南原答案，蓝色代表教材对照或标注的补充依据。两者对应的选项均计对，选错标红。原题缺少教材正确项、条件不足或教材未给出有关数据时，标明“按指南计分”，将教材说明和指南原答案分开。教材支持多个选项时，任选一项得 1 分。既往已判分的作答保留原分；如果未交卷的自测碰到原文或判分更改，只需重选受影响的题目。</p><p>刷题、歧义题练习、错题库练习和本轮重练均在首次作答时记录错误，自测按交卷时的最终答案记录。答对不减少累计次数。更换设备、浏览器或清除站点数据后，记录不会自动恢复。</p></details>'
+    '<details class="panel small"><summary>题库来源与计分说明</summary><p>题干、原题号和 A–E 选项依照《人体解剖学应试指南》第 3 版，保留原书用字，印刷换行与空格按网页排版。刷题保留原选项顺序，自测每题选项单独打乱，刷新或续做不会换顺序。题文从扫描识别，对改写处及难辨处复核原页。解析以北医《系统解剖学》第五版为主，结合第四版和指南。题目依照指南章序，教材索引依照第五版章序。第五版教材页码均为纸质书页码。</p><p>歧义题中，黄色代表指南原答案，蓝色代表教材对照或标注的补充依据。两者对应的选项均计对，选错标红。原题缺少教材正确项、条件不足或教材未给出有关数据时，标明“按指南计分”，将教材说明和指南原答案分开。教材支持多个选项时，任选一项得 1 分。既往已判分的作答保留原分；如果未交卷的自测碰到原文或判分更改，只需重选受影响的题目。</p><p>刷题、歧义题练习、错题库练习和本轮重练均在首次作答时记录错误，自测按交卷时的最终答案记录。答对不减少累计次数。更换设备、浏览器或清除站点数据后，记录不会自动恢复。</p></details>'
 }
 function optionsList(q,order=ANSWERS,chosen=null){
   return '<ol type="A">'+[...order].map(c=>'<li class="'+(c===chosen||grade(q,c)?tone(q,c):"")+'">'+esc(chapterOption(q,ANSWERS.indexOf(c)))+
