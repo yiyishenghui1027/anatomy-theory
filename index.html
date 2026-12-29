@@ -208,6 +208,14 @@ button{touch-action:manipulation}.option{-webkit-tap-highlight-color:transparent
 .es-nav:first-child{margin:0 0 16px}
 .es-task,.es-response{background:var(--sage);padding:12px;border-radius:10px;white-space:pre-wrap}
 #essay-save{margin:6px 0 14px}
+.es-controls{display:flex;flex-wrap:wrap;gap:8px;scroll-margin-top:16px}
+.es-controls button{min-height:44px}
+.es-controls button[aria-expanded="true"]{background:var(--mint);border-color:var(--green-line)}
+#essay-help>h3{margin-top:18px}
+@media(max-width:520px){
+  .es-controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .es-controls .primary{grid-column:1/-1}
+}
 #essay-result,.es-ref{margin-top:20px;border-top:1px solid var(--line);padding-top:16px;scroll-margin-top:15px}
 .es-badges{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px}
 .es-badges span{padding:3px 9px;border-radius:7px;font-size:.93rem;background:var(--mint);border:1px solid var(--line)}
@@ -1597,12 +1605,38 @@ function essayFeedback(q,r){
     (pass?'':'<h3>遗漏关键词</h3><div class="es-badges es-miss">'+badges(false)+'</div>')+
     (count?'<h3>已命中</h3><div class="es-badges">'+badges(true)+'</div>':'')+'</div>'+
     '<div class="actions">'+button("补充作答","essay-edit","primary")+button("重新作答","essay-redo")+'</div>'+
-    '<div class="es-ref"><h2>参考答案与解析</h2><p class="hint">考点 · '+esc(q.pt)+'</p>'+
+    essayReference(q)
+}
+function essayReference(q){
+  return '<div class="es-ref"><h2>参考答案与解析</h2><p class="hint">考点 · '+esc(q.pt)+'</p>'+
     q.ans.map(s=>{
       const i=s.indexOf("　");
       return '<p>'+(i>0&&i<18?'<strong>'+esc(s.slice(0,i))+'</strong>　'+esc(s.slice(i+1)):esc(s))+'</p>'
     }).join("")+'<p class="small">《系统解剖学》第五版 · 第 '+esc(q.p)+' 页</p>'+
     (q.n?'<p class="small">'+esc(q.n)+'</p>':'')+'</div>'
+}
+function essayControls(r){
+  const attrs='aria-expanded="false" aria-controls="essay-help"';
+  return '<div class="es-controls">'+
+    button("提交判分","essay-submit","primary",essayNorm(r.text)?"":"disabled")+
+    button("提示关键词","essay-hint","",attrs)+button("直接看答案","essay-answer","",attrs)+
+    '</div><div id="essay-help" aria-live="polite"></div>'
+}
+function essayToggleHelp(btn,q){
+  const show=btn.getAttribute("aria-expanded")!=="true";
+  const hint=btn.dataset.action==="essay-hint";
+  for(const b of APP.querySelectorAll('.es-controls [aria-expanded]')){
+    const active=show&&b===btn;
+    b.setAttribute("aria-expanded",String(active));
+    b.textContent=b.dataset.action==="essay-hint"?(active?"收起关键词":"提示关键词"):(active?"收起答案":"直接看答案")
+  }
+  const panel=document.getElementById("essay-help");
+  panel.innerHTML=!show?"":hint?
+    '<h3>答题关键词</h3><div class="es-badges">'+q.keys.map(group=>'<span>'+esc(group[0])+'</span>').join("")+'</div>':
+    essayReference(q);
+  if(show&&panel.getBoundingClientRect().top>innerHeight-140){
+    btn.parentElement.scrollIntoView({block:"start"})
+  }
 }
 function essayView(){
   const list=essayList(),q=list.find(x=>x.id===essayId)||list[0],i=list.indexOf(q),r=essayRecord(q);
@@ -1622,7 +1656,7 @@ function essayView(){
     (r.done?'<h3>你的答案</h3><div class="es-response">'+esc(r.text)+'</div>':
       '<label for="essay-input"><strong>你的答案</strong></label><textarea id="essay-input" rows="7" maxlength="12000" placeholder="可分行列出要点，也可以用箭头连接通路。"></textarea>')+
     '<p class="small" id="essay-save">'+esc(essaySaveMessage(r))+'</p>'+
-    (r.done?essayFeedback(q,r):button("提交判分","essay-submit","primary",essayNorm(r.text)?"":"disabled"))+
+    (r.done?essayFeedback(q,r):essayControls(r))+
     nav()+'</section></div>';
   if(!r.done)document.getElementById("essay-input").value=r.text
 }
@@ -1638,6 +1672,9 @@ function essayDispatch(btn){
   }
   if(view!=="essays")return;
   const list=essayList(),q=list.find(x=>x.id===essayId),r=essayRecord(q);
+  if(!r.done&&(action==="essay-hint"||action==="essay-answer")){
+    essayToggleHelp(btn,q);return
+  }
   if(action==="essay-prev"||action==="essay-next"){
     const next=list[list.indexOf(q)+(action==="essay-prev"?-1:1)];
     if(next)essayGo(next.id);
